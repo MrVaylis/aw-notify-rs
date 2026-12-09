@@ -25,8 +25,8 @@ embed-resource = "3"
 aw-notify-client = { path = "crates/aw-notify-client" }
 
 # ActivityWatch client
-aw-client-rust = { git = "https://github.com/MrVaylis/aw-server-rust.git", rev = "a85426e7b2b0d870e9634cb1465b0dd7b9c5872e" }
-aw-models = { git = "https://github.com/MrVaylis/aw-server-rust.git", rev = "a85426e7b2b0d870e9634cb1465b0dd7b9c5872e" }
+aw-client-rust = { git = "https://github.com/MrVaylis/aw-server-rust.git", rev = "a7fbd81aacf66e7fa21402ea7fc7dea55b9beedc" }
+aw-models = { git = "https://github.com/MrVaylis/aw-server-rust.git", rev = "a7fbd81aacf66e7fa21402ea7fc7dea55b9beedc" }
 
 # Command line interface
 clap = { version = "4.0", features = ["derive"] }

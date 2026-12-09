@@ -186,6 +186,17 @@ struct Cli {
 
 #[derive(clap::Subcommand)]
 enum Commands {
+    /// Show a manual summary for one explicitly selected native profile and bucket.
+    NativeCheckin {
+        #[clap(long)]
+        profile_id: String,
+        #[clap(long)]
+        bucket: String,
+        #[clap(long)]
+        start: DateTime<Utc>,
+        #[clap(long)]
+        end: DateTime<Utc>,
+    },
     #[clap(
         about = "Start the notification service (use --output-only to print notifications instead of showing them)"
     )]
@@ -286,6 +297,25 @@ fn try_load_server_config(
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
+    if let Some(Commands::NativeCheckin {
+        profile_id,
+        bucket,
+        start,
+        end,
+    }) = &cli.command
+    {
+        if cli.testing || cli.config.is_some() {
+            return Err(anyhow!(
+                "native-checkin uses only an explicit native profile and port"
+            ));
+        }
+        let port = cli
+            .port
+            .ok_or_else(|| anyhow!("native-checkin requires --port"))?;
+        OUTPUT_ONLY.store(cli.output_only, Ordering::Relaxed);
+        return native_checkin(port, profile_id, bucket, *start, *end);
+    }
+
     // Initialize logging
     logging::setup_logging(cli.verbose)?;
 
@@ -340,7 +370,54 @@ fn run_app(cli: Cli) -> Result<()> {
         Commands::Start => start_service(hostname, config),
         Commands::Checkin { .. } => send_checkin("Time today", None),
         Commands::CheckinDetailed { .. } => send_detailed_checkin("Detailed Time Summary", None),
+        Commands::NativeCheckin { .. } => {
+            unreachable!("native checkin is handled before legacy startup")
+        }
     }
+}
+
+fn native_checkin(
+    port: u16,
+    profile_id: &str,
+    bucket: &str,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<()> {
+    use aw_client_rust::native::NativeClient;
+    if start >= end || end.signed_duration_since(start) > Duration::days(1) {
+        return Err(anyhow!("select a nonempty interval of at most 24 hours"));
+    }
+    let client = NativeClient::for_profile(port, profile_id)?;
+    client.verify_durable()?;
+    if !client.notifications_enabled()? {
+        return Ok(());
+    }
+    // get_bucket validates the ID before it is interpolated into the DSL.
+    client.get_bucket(bucket)?;
+    if client.event_count(bucket, start, end)? > 20_000 {
+        return Err(anyhow!("too many events; select a smaller interval"));
+    }
+    let query = aw_models::Query {
+        timeperiods: vec![TimeInterval::new(start, end)],
+        query: vec![format!(
+            "events = query_bucket(\"{bucket}\"); RETURN = sum_durations(events);"
+        )],
+    };
+    let results = client.query(&query)?;
+    let seconds = results
+        .first()
+        .and_then(serde_json::Value::as_f64)
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .ok_or_else(|| anyhow!("invalid native duration response"))?;
+    // Recheck the same profile and explicit opt-in immediately before delivery.
+    if client.notifications_enabled()? {
+        display_notification_backend(
+            "Recorded activity",
+            &format!("Sum of selected event durations: {:.1} min", seconds / 60.0),
+            None,
+        )?;
+    }
+    Ok(())
 }
 
 /// Managers can launch us before the server is ready. Retry the actual info

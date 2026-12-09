@@ -60,6 +60,24 @@ starting the HTTP listener, creating a bucket, or sending notifications.
 Configuration is read at launch; restart the process after changing settings.
 Managers and their tray toggles are configured separately.
 
+### Native engine check-in
+
+The explicitly selected native durable profile has its own opt-in setting,
+`aw-notify.enabled`, available in the embedded WebUI notification settings.
+It defaults to disabled. The manual command requires a port, profile ID,
+bucket, and RFC 3339 time bounds (at most 24 hours and 20,000 events):
+
+```text
+aw-notify --port <port> --output-only native-checkin --profile-id <id> --bucket <bucket> --start <RFC3339> --end <RFC3339>
+```
+
+Omit `--output-only` for native desktop delivery. The summary is the sum of
+selected event durations, not deduplicated active time. The command checks
+profile identity and opt-in again before delivery, and never starts the
+legacy service or reads its configuration. Disabled or absent native opt-in
+exits successfully without delivery. This is a manual check-in; scheduling,
+service lifecycle and threshold notifications remain legacy functionality.
+
 ### Starting the notification service
 
 ```bash
