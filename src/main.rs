@@ -1,57 +1,92 @@
-//! Simplified aw-notify-rs implementation matching Python version structure
-//!
-//! This is a complete rewrite that consolidates the functionality into a single file
-//! similar to the Python version while maintaining Rust's safety and performance benefits.
+#[cfg(all(feature = "native-only", feature = "legacy"))]
+compile_error!("native-only requires --no-default-features");
+#[cfg(not(any(feature = "native-only", feature = "legacy")))]
+compile_error!("select native-only or legacy");
 
 use anyhow::{anyhow, Result};
+#[cfg(feature = "legacy")]
 use aw_client_rust::classes::{default_classes, CategoryId, CategorySpec, ClassSetting};
+#[cfg(feature = "legacy")]
 use aw_client_rust::queries::{DesktopQueryParams, QueryParams, QueryParamsBase};
 use aw_models::TimeInterval;
-use chrono::{DateTime, Duration, Local, TimeZone, Utc};
+use chrono::{DateTime, Duration, Utc};
+#[cfg(feature = "legacy")]
+use chrono::{Local, TimeZone};
 use clap::Parser;
+#[cfg(feature = "legacy")]
 use crossbeam_channel::{bounded, unbounded, Receiver};
+#[cfg(feature = "legacy")]
 use dashmap::DashMap;
+#[cfg(feature = "legacy")]
 use hostname::get as get_hostname;
+#[cfg(feature = "legacy")]
 use jiff::{civil::Date as JiffDate, tz::TimeZone as JiffTimeZone, Timestamp, Zoned};
 use notify_rust::Notification;
+#[cfg(feature = "legacy")]
 use once_cell::sync::Lazy;
+#[cfg(feature = "legacy")]
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "legacy")]
 use std::cmp::Ordering as cmpOrdering;
+#[cfg(feature = "legacy")]
 use std::collections::HashMap;
+#[cfg(feature = "legacy")]
 use std::fs;
-use std::io::{self, Read, Write};
+#[cfg(feature = "legacy")]
+use std::io::Read;
+use std::io::{self, Write};
+#[cfg(feature = "legacy")]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "legacy")]
 use std::sync::{Mutex, OnceLock};
+#[cfg(feature = "legacy")]
 use std::thread;
+#[cfg(feature = "legacy")]
 use std::time;
 
+#[cfg(feature = "legacy")]
 mod dirs;
+#[cfg(feature = "legacy")]
 mod lease;
+#[cfg(feature = "legacy")]
 mod logging;
 mod scheduling;
+#[cfg(feature = "legacy")]
 mod telemetry;
 
+#[cfg(feature = "legacy")]
 use telemetry::{AlertType, Telemetry};
 
+#[cfg(feature = "legacy")]
 static ENABLED: AtomicBool = AtomicBool::new(false);
+#[cfg(feature = "legacy")]
 static TELEMETRY: Lazy<Telemetry> = Lazy::new(Telemetry::new);
 
+#[cfg(feature = "legacy")]
 static AW_CLIENT: OnceLock<aw_client_rust::blocking::AwClient> = OnceLock::new();
+#[cfg(feature = "legacy")]
 static HOSTNAME: OnceLock<String> = OnceLock::new();
+#[cfg(feature = "legacy")]
 static SERVER_AVAILABLE: AtomicBool = AtomicBool::new(true);
+#[cfg(feature = "legacy")]
 static OUTPUT_ONLY: AtomicBool = AtomicBool::new(false);
 
 /// Global handle to the capability lease, so the worker thread and main loop
 /// can refresh the heartbeat and record deliveries. Set once at service start.
+#[cfg(feature = "legacy")]
 static LEASE: OnceLock<Mutex<lease::Lease>> = OnceLock::new();
+#[cfg(feature = "legacy")]
 static NOTIFICATION_TX: OnceLock<crossbeam_channel::Sender<QueuedNotification>> = OnceLock::new();
 
 // Host/port defaults live in aw-notify-client so the client and server can't
 // drift on where notifications are sent.
+#[cfg(feature = "legacy")]
 use aw_notify_client::{NotificationRequest, DEFAULT_HOST as HTTP_HOST, DEFAULT_PORT};
 /// Maximum accepted size of an HTTP notification request body, in bytes.
+#[cfg(feature = "legacy")]
 const MAX_HTTP_BODY_SIZE: u64 = 64 * 1024;
 
+#[cfg(feature = "legacy")]
 #[derive(Debug)]
 pub struct QueuedNotification {
     pub alert_type: AlertType,
@@ -60,17 +95,24 @@ pub struct QueuedNotification {
     pub sender: Option<String>,
 }
 
+#[cfg(feature = "legacy")]
 type CacheValue = (DateTime<Utc>, HashMap<String, f64>);
+#[cfg(feature = "legacy")]
 static TIME_CACHE: Lazy<DashMap<String, CacheValue>> = Lazy::new(DashMap::new);
 
+#[cfg(feature = "legacy")]
 type ClassesCacheValue = (DateTime<Utc>, Vec<ClassSetting>);
+#[cfg(feature = "legacy")]
 static CLASSES_CACHE: Lazy<DashMap<String, ClassesCacheValue>> = Lazy::new(DashMap::new);
 
 // Constants (matching Python exactly)
+#[cfg(any(feature = "legacy", test))]
 const TIME_OFFSET: Duration = Duration::hours(4);
+#[cfg(feature = "legacy")]
 const CACHE_TTL_SECONDS: i64 = 60;
 
 /// Category aggregation mode
+#[cfg(feature = "legacy")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CategoryAggregation {
     /// No aggregation - return full category hierarchy (e.g., "Work > Programming > Rust")
@@ -83,6 +125,7 @@ pub enum CategoryAggregation {
 }
 
 // Configuration structures
+#[cfg(feature = "legacy")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AlertConfig {
     pub category: String,
@@ -91,6 +134,7 @@ pub struct AlertConfig {
     pub positive: bool,
 }
 
+#[cfg(feature = "legacy")]
 impl Default for AlertConfig {
     fn default() -> Self {
         Self {
@@ -102,6 +146,7 @@ impl Default for AlertConfig {
     }
 }
 
+#[cfg(feature = "legacy")]
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationConfig {
@@ -114,6 +159,7 @@ pub struct NotificationConfig {
     pub http_port: u16,
 }
 
+#[cfg(feature = "legacy")]
 impl Default for NotificationConfig {
     fn default() -> Self {
         Self {
@@ -154,21 +200,35 @@ impl Default for NotificationConfig {
 }
 
 #[derive(Parser)]
-#[clap(
-    name = "aw-notify",
-    about = "ActivityWatch notification service",
-    long_about = "ActivityWatch notification service\n\nProvides desktop notifications for time tracking data from ActivityWatch.\nUse --output-only to print notifications to stdout instead of showing desktop notifications (useful for scripting or integration with other tools(aw-tauri)).",
-    version
-)]
+#[clap(name = "aw-notify", version)]
+#[cfg_attr(feature = "native-only", command(subcommand_required = true))]
 struct Cli {
+    #[cfg(feature = "legacy")]
     #[clap(short, long, help = "Verbose logging")]
     verbose: bool,
 
+    #[cfg(feature = "legacy")]
     #[clap(short, long, help = "Path to custom configuration file")]
     config: Option<std::path::PathBuf>,
 
+    #[cfg(feature = "legacy")]
     #[clap(long, help = "Testing mode (port 5666)")]
     testing: bool,
+
+    #[cfg(feature = "native-only")]
+    #[arg(
+        long,
+        help = "Managed profile name, distinct from the Engine profile ID"
+    )]
+    profile: Option<String>,
+
+    #[cfg(feature = "native-only")]
+    #[arg(
+        long,
+        requires = "profile",
+        help = "Expected managed aw-notify data directory"
+    )]
+    expected_data_dir: Option<std::path::PathBuf>,
 
     #[clap(long, help = "Port to connect to ActivityWatch server")]
     port: Option<u16>,
@@ -186,6 +246,13 @@ struct Cli {
 
 #[derive(clap::Subcommand)]
 enum Commands {
+    ProductVersion,
+    #[cfg(feature = "native-only")]
+    NativePaths {
+        name: String,
+    },
+    /// Evaluate an explicit native schedule once, or run it until stopped with --watch.
+    NativeScheduledCheckin(scheduling::NativeSchedule),
     /// Show a manual summary for one explicitly selected native profile and bucket.
     NativeCheckin {
         #[clap(long)]
@@ -197,10 +264,12 @@ enum Commands {
         #[clap(long)]
         end: DateTime<Utc>,
     },
+    #[cfg(feature = "legacy")]
     #[clap(
         about = "Start the notification service (use --output-only to print notifications instead of showing them)"
     )]
     Start,
+    #[cfg(feature = "legacy")]
     #[clap(
         about = "Send a summary notification (use --output-only to print to stdout instead of showing notification)"
     )]
@@ -208,6 +277,7 @@ enum Commands {
         #[clap(long, help = "Testing mode")]
         testing: bool,
     },
+    #[cfg(feature = "legacy")]
     #[clap(
         about = "Send a detailed summary with all category levels (parent and leaf categories)"
     )]
@@ -218,6 +288,7 @@ enum Commands {
 }
 
 // Configuration loading functions
+#[cfg(feature = "legacy")]
 fn load_config(custom_path: Option<std::path::PathBuf>) -> Result<NotificationConfig> {
     let config_path = custom_path.unwrap_or_else(dirs::get_default_config_path);
 
@@ -263,6 +334,7 @@ fn load_config(custom_path: Option<std::path::PathBuf>) -> Result<NotificationCo
 /// On any failure (key absent / null response, server unreachable after the
 /// startup readiness check, malformed JSON), the local config is returned
 /// unchanged.
+#[cfg(feature = "legacy")]
 fn try_load_server_config(
     client: &aw_client_rust::blocking::AwClient,
     local: NotificationConfig,
@@ -294,28 +366,149 @@ fn try_load_server_config(
     }
 }
 
-fn main() -> Result<()> {
-    let cli = Cli::parse();
+#[cfg(feature = "native-only")]
+mod native_config {
+    use anyhow::{anyhow, Result};
+    use aw_config::{
+        resolve_native_runtime, Category, DesktopDefaults, Environment, ResolvedConfig,
+    };
+    use std::path::Path;
 
-    if let Some(Commands::NativeCheckin {
-        profile_id,
-        bucket,
-        start,
-        end,
-    }) = &cli.command
-    {
-        if cli.testing || cli.config.is_some() {
-            return Err(anyhow!(
-                "native-checkin uses only an explicit native profile and port"
-            ));
+    fn defaults() -> Result<DesktopDefaults> {
+        let missing = || anyhow!("platform directory unavailable");
+        #[cfg(windows)]
+        {
+            let defaults = DesktopDefaults::windows(dirs::data_local_dir().ok_or_else(missing)?);
+            Ok(
+                match dirs::data_dir().or_else(|| {
+                    std::env::var_os("APPDATA")
+                        .filter(|value| !value.is_empty())
+                        .map(std::path::PathBuf::from)
+                }) {
+                    Some(base) => defaults.with_legacy_data_base(base),
+                    None => defaults,
+                },
+            )
         }
-        let port = cli
-            .port
-            .ok_or_else(|| anyhow!("native-checkin requires --port"))?;
-        OUTPUT_ONLY.store(cli.output_only, Ordering::Relaxed);
-        return native_checkin(port, profile_id, bucket, *start, *end);
+        #[cfg(target_os = "linux")]
+        {
+            Ok(DesktopDefaults::linux(
+                dirs::data_dir().ok_or_else(missing)?,
+                dirs::config_dir().ok_or_else(missing)?,
+                dirs::cache_dir().ok_or_else(missing)?,
+            ))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let data = dirs::data_dir().ok_or_else(missing)?;
+            let logs = data.parent().ok_or_else(missing)?.join("Logs");
+            Ok(DesktopDefaults::macos(
+                data,
+                dirs::cache_dir().ok_or_else(missing)?,
+                logs,
+            ))
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        Err(missing())
     }
 
+    fn module_path(paths: &ResolvedConfig, category: Category) -> Result<&Path> {
+        paths
+            .module("aw-notify", category)
+            .map(|path| path.path())
+            .ok_or_else(|| anyhow!("aw-notify module path unavailable"))
+    }
+
+    pub(super) fn print_paths(profile: &str) -> Result<()> {
+        let paths = resolve_native_runtime(&defaults()?, &Environment::capture()?, profile)?;
+        let mut module = serde_json::Map::new();
+        for category in Category::ALL {
+            module.insert(
+                category.key().to_owned(),
+                serde_json::to_value(module_path(&paths, category)?)?,
+            );
+        }
+        println!(
+            "{}",
+            serde_json::json!({
+                "schema": 1, "profile": profile, "modules": { "aw-notify": module }
+            })
+        );
+        Ok(())
+    }
+
+    pub(super) fn check_paths(profile: Option<&str>, expected: Option<&Path>) -> Result<()> {
+        let env = Environment::capture()?;
+        // Ручное подключение по ID не требует локального имени профиля.
+        // Журнал дедупликации остаётся единым для ID даже при смене AW_HOME.
+        let Some(name) = profile.or(env.profile.as_deref()) else {
+            return Ok(());
+        };
+        let paths = resolve_native_runtime(&defaults()?, &env, name)?;
+        let data = module_path(&paths, Category::Data)?;
+        if expected.is_some_and(|path| path != data) {
+            return Err(anyhow!("aw-notify profile paths changed before launch"));
+        }
+        Ok(())
+    }
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match &cli.command {
+        Some(Commands::ProductVersion) => {
+            let version = option_env!("AW_VERSION")
+                .map(|v| v.trim().trim_start_matches('v'))
+                .filter(|v| !v.is_empty())
+                .unwrap_or(env!("CARGO_PKG_VERSION"));
+            println!("{version}");
+            Ok(())
+        }
+        #[cfg(feature = "native-only")]
+        Some(Commands::NativePaths { name }) => native_config::print_paths(name),
+        Some(Commands::NativeScheduledCheckin(args)) => {
+            scheduling::run_native_schedule(cli.native_port()?, args, cli.output_only)
+        }
+        Some(Commands::NativeCheckin {
+            profile_id,
+            bucket,
+            start,
+            end,
+        }) => native_checkin(
+            cli.native_port()?,
+            profile_id,
+            bucket,
+            *start,
+            *end,
+            cli.output_only,
+        ),
+        #[cfg(feature = "legacy")]
+        _ => run_legacy(cli),
+        #[cfg(not(feature = "legacy"))]
+        None => Err(anyhow!("an explicit native command is required")),
+    }
+}
+
+impl Cli {
+    fn native_port(&self) -> Result<u16> {
+        #[cfg(feature = "legacy")]
+        if self.testing || self.config.is_some() {
+            return Err(anyhow!(
+                "native commands do not accept --testing or --config"
+            ));
+        }
+        let port = self
+            .port
+            .filter(|port| *port != 0)
+            .ok_or_else(|| anyhow!("native commands require a nonzero --port"))?;
+        #[cfg(feature = "native-only")]
+        native_config::check_paths(self.profile.as_deref(), self.expected_data_dir.as_deref())?;
+        Ok(port)
+    }
+}
+
+#[cfg(feature = "legacy")]
+fn run_legacy(cli: Cli) -> Result<()> {
     // Initialize logging
     logging::setup_logging(cli.verbose)?;
 
@@ -329,6 +522,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "legacy")]
 fn run_app(cli: Cli) -> Result<()> {
     // Set global output-only flag
     OUTPUT_ONLY.store(cli.output_only, Ordering::Relaxed);
@@ -370,9 +564,7 @@ fn run_app(cli: Cli) -> Result<()> {
         Commands::Start => start_service(hostname, config),
         Commands::Checkin { .. } => send_checkin("Time today", None),
         Commands::CheckinDetailed { .. } => send_detailed_checkin("Detailed Time Summary", None),
-        Commands::NativeCheckin { .. } => {
-            unreachable!("native checkin is handled before legacy startup")
-        }
+        _ => unreachable!("only legacy commands reach service startup"),
     }
 }
 
@@ -382,6 +574,7 @@ fn native_checkin(
     bucket: &str,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
+    output_only: bool,
 ) -> Result<()> {
     use aw_client_rust::native::NativeClient;
     if start >= end || end.signed_duration_since(start) > Duration::days(1) {
@@ -389,13 +582,34 @@ fn native_checkin(
     }
     let client = NativeClient::for_profile(port, profile_id)?;
     client.verify_durable()?;
-    if !client.notifications_enabled()? {
-        return Ok(());
+    if let Some(seconds) = native_summary(&client, bucket, start, end, || false)? {
+        if client.notifications_enabled()? {
+            deliver_native_summary(seconds, output_only)?;
+        }
+    }
+    Ok(())
+}
+
+fn native_summary(
+    client: &aw_client_rust::native::NativeClient,
+    bucket: &str,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    should_stop: impl Fn() -> bool,
+) -> Result<Option<f64>> {
+    if should_stop() || !client.notifications_enabled()? || should_stop() {
+        return Ok(None);
     }
     // get_bucket validates the ID before it is interpolated into the DSL.
     client.get_bucket(bucket)?;
+    if should_stop() {
+        return Ok(None);
+    }
     if client.event_count(bucket, start, end)? > 20_000 {
         return Err(anyhow!("too many events; select a smaller interval"));
+    }
+    if should_stop() {
+        return Ok(None);
     }
     let query = aw_models::Query {
         timeperiods: vec![TimeInterval::new(start, end)],
@@ -404,25 +618,54 @@ fn native_checkin(
         )],
     };
     let results = client.query(&query)?;
+    if should_stop() {
+        return Ok(None);
+    }
     let seconds = results
         .first()
         .and_then(serde_json::Value::as_f64)
         .filter(|value| value.is_finite() && *value >= 0.0)
         .ok_or_else(|| anyhow!("invalid native duration response"))?;
-    // Recheck the same profile and explicit opt-in immediately before delivery.
-    if client.notifications_enabled()? {
-        display_notification_backend(
-            "Recorded activity",
-            &format!("Sum of selected event durations: {:.1} min", seconds / 60.0),
-            None,
-        )?;
+    Ok(Some(seconds))
+}
+
+fn print_notification(title: &str, message: &str, sender: Option<&str>) -> Result<()> {
+    let mut notification = serde_json::json!({
+        "timestamp": Utc::now().to_rfc3339(),
+        "title": title,
+        "message": message,
+        "app": "ActivityWatch",
+    });
+    if let Some(sender) = sender {
+        notification["sender"] = serde_json::Value::String(sender.to_owned());
     }
+    let mut line = serde_json::to_vec(&notification)?;
+    line.push(b'\n');
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(&line)?;
+    stdout.flush()?;
+    Ok(())
+}
+
+fn deliver_native_summary(seconds: f64, output_only: bool) -> Result<()> {
+    let message = format!("Sum of selected event durations: {:.1} min", seconds / 60.0);
+    if output_only {
+        return print_notification("Recorded activity", &message, None);
+    }
+    // Native attach never uses a legacy notifier with a hard-coded dashboard URL.
+    Notification::new()
+        .summary("Recorded activity")
+        .body(&message)
+        .appname("ActivityWatch")
+        .timeout(5000)
+        .show()?;
     Ok(())
 }
 
 /// Managers can launch us before the server is ready. Retry the actual info
 /// request, not just a TCP connection, before reading the shared opt-in setting.
 /// The five attempts use the client's request timeout, with 1/2/4/8s backoff.
+#[cfg(feature = "legacy")]
 fn wait_for_server(client: &aw_client_rust::blocking::AwClient) -> Result<()> {
     let mut delay = time::Duration::from_secs(1);
     for attempt in 1..=5 {
@@ -445,6 +688,7 @@ fn wait_for_server(client: &aw_client_rust::blocking::AwClient) -> Result<()> {
     unreachable!("the final attempt always returns")
 }
 
+#[cfg(feature = "legacy")]
 fn start_service(hostname: String, config: NotificationConfig) -> Result<()> {
     if !config.enabled {
         return Ok(());
@@ -573,6 +817,7 @@ fn start_service(hostname: String, config: NotificationConfig) -> Result<()> {
 }
 
 // CategoryAlert struct (exact copy of Python's CategoryAlert logic)
+#[cfg(feature = "legacy")]
 struct CategoryAlert {
     category: String,
     label: String,
@@ -586,6 +831,7 @@ struct CategoryAlert {
     last_status: Option<String>,
 }
 
+#[cfg(feature = "legacy")]
 impl CategoryAlert {
     fn new(category: &str, thresholds: Vec<Duration>, label: Option<&str>, positive: bool) -> Self {
         Self {
@@ -712,6 +958,7 @@ impl CategoryAlert {
     }
 }
 
+#[cfg(feature = "legacy")]
 fn threshold_alerts(shutdown_rx: Receiver<()>, alert_configs: Vec<AlertConfig>) -> Result<()> {
     log::info!("Starting threshold alerts monitoring...");
 
@@ -796,6 +1043,7 @@ fn threshold_alerts(shutdown_rx: Receiver<()>, alert_configs: Vec<AlertConfig>) 
 
 /// "Today" is keyed by logical day, so the cache can't serve yesterday's totals
 /// to an alert that just rolled over at the day boundary.
+#[cfg(feature = "legacy")]
 fn time_cache_key(date: Option<DateTime<Utc>>, now: &Zoned) -> Result<String> {
     Ok(match date {
         Some(date) => format!("{:?}", date),
@@ -804,6 +1052,7 @@ fn time_cache_key(date: Option<DateTime<Utc>>, now: &Zoned) -> Result<String> {
 }
 
 // Cache implementation (matching Python's @cache_ttl decorator)
+#[cfg(feature = "legacy")]
 fn get_time(
     date: Option<DateTime<Utc>>,
     aggregation_mode: CategoryAggregation,
@@ -838,6 +1087,7 @@ fn get_time(
     }
 }
 
+#[cfg(feature = "legacy")]
 fn query_activitywatch(date: Option<DateTime<Utc>>) -> Result<HashMap<String, f64>> {
     let client = AW_CLIENT
         .get()
@@ -950,6 +1200,7 @@ RETURN = {{"duration": duration, "cat_events": cat_events}};"#,
     Ok(cat_time)
 }
 
+#[cfg(feature = "legacy")]
 fn get_category_score(name: &[String], classes: &[ClassSetting]) -> f64 {
     if let Some(class) = classes.iter().find(|c| c.name == name) {
         if let Some(data) = &class.data {
@@ -972,6 +1223,7 @@ fn get_category_score(name: &[String], classes: &[ClassSetting]) -> f64 {
     0.0
 }
 
+#[cfg(feature = "legacy")]
 fn calculate_productivity_score(date: Option<DateTime<Utc>>) -> Result<Option<(f64, f64)>> {
     let raw_cat_time = get_time(date, CategoryAggregation::None)?;
     let classes = get_server_classes_settings();
@@ -1006,6 +1258,7 @@ fn calculate_productivity_score(date: Option<DateTime<Utc>>) -> Result<Option<(f
     Ok(Some((total_score, productive_percent)))
 }
 
+#[cfg(feature = "legacy")]
 fn send_checkin(title: &str, date: Option<DateTime<Utc>>) -> Result<()> {
     log::info!("Sending checkin: {}", title);
 
@@ -1029,6 +1282,7 @@ fn send_checkin(title: &str, date: Option<DateTime<Utc>>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "legacy")]
 fn send_detailed_checkin(title: &str, date: Option<DateTime<Utc>>) -> Result<()> {
     log::info!("Sending detailed checkin: {}", title);
 
@@ -1052,11 +1306,13 @@ fn send_detailed_checkin(title: &str, date: Option<DateTime<Utc>>) -> Result<()>
     Ok(())
 }
 
+#[cfg(feature = "legacy")]
 fn send_checkin_yesterday() -> Result<()> {
     let yesterday = scheduling::to_utc(&Zoned::now().yesterday()?)?;
     send_checkin("Time yesterday", Some(yesterday))
 }
 
+#[cfg(feature = "legacy")]
 fn send_productivity_score_yesterday() -> Result<()> {
     let yesterday = scheduling::to_utc(&Zoned::now().yesterday()?)?;
     if let Ok(Some((score, percent))) = calculate_productivity_score(Some(yesterday)) {
@@ -1066,6 +1322,7 @@ fn send_productivity_score_yesterday() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "legacy")]
 fn send_initial_checkins(productivity_score: bool) -> Result<()> {
     if !ENABLED.load(Ordering::Relaxed) {
         return Ok(());
@@ -1157,6 +1414,7 @@ fn send_initial_checkins(productivity_score: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "legacy")]
 fn start_hourly(hostname: String, shutdown_rx: Receiver<()>) {
     thread::spawn(move || {
         log::info!("Starting hourly checkin thread");
@@ -1214,6 +1472,7 @@ fn start_hourly(hostname: String, shutdown_rx: Receiver<()>) {
     });
 }
 
+#[cfg(feature = "legacy")]
 fn start_new_day(hostname: String, shutdown_rx: Receiver<()>, productivity_score: bool) {
     thread::spawn(move || {
         log::info!("Starting new day notification thread");
@@ -1296,11 +1555,13 @@ fn start_new_day(hostname: String, shutdown_rx: Receiver<()>, productivity_score
 
 /// Calculate polling interval for new day detection
 /// - Always poll every 5 minutes for consistent checking
+#[cfg(feature = "legacy")]
 fn calculate_new_day_polling_interval(_now: DateTime<Local>) -> time::Duration {
     log::debug!("Using 5-minute polling for new day detection");
     time::Duration::from_secs(5 * 60) // 5 minutes
 }
 
+#[cfg(feature = "legacy")]
 fn start_server_monitor(shutdown_rx: Receiver<()>) {
     thread::spawn(move || {
         log::info!("Starting server monitor thread");
@@ -1353,6 +1614,7 @@ fn start_server_monitor(shutdown_rx: Receiver<()>) {
     });
 }
 
+#[cfg(feature = "legacy")]
 fn start_http_server(shutdown_rx: Receiver<()>, port: u16) {
     thread::spawn(move || {
         let addr = format!("{}:{}", HTTP_HOST, port);
@@ -1487,6 +1749,7 @@ fn start_http_server(shutdown_rx: Receiver<()>, port: u16) {
     });
 }
 
+#[cfg(feature = "legacy")]
 fn get_active_status(hostname: &str) -> Result<Option<bool>> {
     let client = AW_CLIENT
         .get()
@@ -1554,6 +1817,7 @@ RETURN = {{"duration": duration}};"#,
     }
 }
 
+#[cfg(feature = "legacy")]
 fn check_server_availability() -> bool {
     if let Some(client) = AW_CLIENT.get() {
         match client.get_info() {
@@ -1565,10 +1829,12 @@ fn check_server_availability() -> bool {
     }
 }
 
+#[cfg(feature = "legacy")]
 fn notify(alert_type: AlertType, title: &str, message: &str) -> Result<()> {
     enqueue_notification(alert_type, title, message, None)
 }
 
+#[cfg(feature = "legacy")]
 fn enqueue_notification(
     alert_type: AlertType,
     title: &str,
@@ -1599,6 +1865,7 @@ fn enqueue_notification(
     }
 }
 
+#[cfg(feature = "legacy")]
 fn start_notification_worker(rx: Receiver<QueuedNotification>, shutdown_rx: Receiver<()>) {
     thread::spawn(move || {
         log::info!("Starting notification worker thread");
@@ -1641,6 +1908,7 @@ fn start_notification_worker(rx: Receiver<QueuedNotification>, shutdown_rx: Rece
     });
 }
 
+#[cfg(feature = "legacy")]
 fn display_notification(
     alert_type: AlertType,
     title: &str,
@@ -1655,35 +1923,12 @@ fn display_notification(
     )
 }
 
+#[cfg(feature = "legacy")]
 fn display_notification_backend(title: &str, message: &str, sender: Option<&str>) -> Result<()> {
     let output_only = OUTPUT_ONLY.load(Ordering::Relaxed);
 
     if output_only {
-        // Output only mode - print as JSON Lines format
-        let mut notification = serde_json::json!({
-            "timestamp": Utc::now().to_rfc3339(),
-            "title": title,
-            "message": message,
-            "app": "ActivityWatch",
-        });
-
-        if let Some(s) = sender {
-            if let Some(obj) = notification.as_object_mut() {
-                obj.insert(
-                    "sender".to_string(),
-                    serde_json::Value::String(s.to_string()),
-                );
-            }
-        }
-
-        // Combine into one buffer and write once
-        let mut output = serde_json::to_string(&notification)?;
-        output.push('\n');
-
-        let mut stdout = io::stdout().lock();
-        stdout.write_all(output.as_bytes())?; // Atomic write
-        stdout.flush()?;
-        return Ok(());
+        return print_notification(title, message, sender);
     }
 
     if let Some(s) = sender {
@@ -1732,6 +1977,7 @@ fn display_notification_backend(title: &str, message: &str, sender: Option<&str>
     Ok(())
 }
 
+#[cfg(feature = "legacy")]
 #[cfg(target_os = "macos")]
 fn try_terminal_notifier(title: &str, message: &str) -> Result<bool> {
     use std::process::Command;
@@ -1758,6 +2004,7 @@ fn try_terminal_notifier(title: &str, message: &str) -> Result<bool> {
     }
 }
 
+#[cfg(feature = "legacy")]
 fn to_hms(duration: Duration) -> String {
     let days = duration.num_days();
     let hours = duration.num_hours() % 24;
@@ -1782,6 +2029,7 @@ fn to_hms(duration: Duration) -> String {
     parts.join(" ")
 }
 
+#[cfg(feature = "legacy")]
 fn decode_unicode_escapes(s: &str) -> String {
     // Simple implementation for now - matches Python's decode_unicode_escapes
     // Could be enhanced to handle actual Unicode escape sequences
@@ -1789,6 +2037,7 @@ fn decode_unicode_escapes(s: &str) -> String {
 }
 
 // === CATEGORY MATCHING AND PROCESSING FUNCTIONS ===
+#[cfg(feature = "legacy")]
 fn get_server_classes_settings() -> Vec<ClassSetting> {
     if let Some(entry) = CLASSES_CACHE.get("classes") {
         let (cached_time, cached_data) = entry.value();
@@ -1828,6 +2077,7 @@ fn get_server_classes_settings() -> Vec<ClassSetting> {
 /// Fetch the `always_active_pattern` setting, treating an empty/blank pattern as
 /// unset (matching aw-webui). An empty regex matches every window event, which
 /// would count all window time (e.g. macOS `loginwindow` while locked) as active.
+#[cfg(feature = "legacy")]
 fn get_always_active_pattern(client: &aw_client_rust::blocking::AwClient) -> Option<String> {
     match client.get_setting("always_active_pattern") {
         Ok(v) => normalize_always_active_pattern(v.as_str()),
@@ -1838,6 +2088,7 @@ fn get_always_active_pattern(client: &aw_client_rust::blocking::AwClient) -> Opt
     }
 }
 
+#[cfg(feature = "legacy")]
 fn normalize_always_active_pattern(pattern: Option<&str>) -> Option<String> {
     pattern
         .map(str::trim)
@@ -1846,6 +2097,7 @@ fn normalize_always_active_pattern(pattern: Option<&str>) -> Option<String> {
 }
 
 // Get categorization classes from server with fallback to defaults
+#[cfg(feature = "legacy")]
 fn get_server_classes() -> Vec<(CategoryId, CategorySpec)> {
     let class_settings = get_server_classes_settings();
     if class_settings.is_empty() {
@@ -1860,6 +2112,7 @@ fn get_server_classes() -> Vec<(CategoryId, CategorySpec)> {
 
 /// Aggregate hierarchical categories by their top-level category
 /// E.g., "Work > Programming > ActivityWatch" -> "Work"
+#[cfg(feature = "legacy")]
 fn aggregate_categories_by_top_level(cat_time: &HashMap<String, f64>) -> HashMap<String, f64> {
     let mut aggregated: HashMap<String, f64> = HashMap::new();
 
@@ -1912,6 +2165,7 @@ fn aggregate_categories_by_top_level(cat_time: &HashMap<String, f64>) -> HashMap
 /// - A comprehensive view showing both high-level summaries and details
 /// - To understand time distribution across different hierarchy levels
 /// - To track both "total time in Work" and "time in specific Work activities"
+#[cfg(feature = "legacy")]
 fn aggregate_categories_by_all_levels(cat_time: &HashMap<String, f64>) -> HashMap<String, f64> {
     let mut aggregated: HashMap<String, f64> = HashMap::new();
 
@@ -1939,6 +2193,7 @@ fn aggregate_categories_by_all_levels(cat_time: &HashMap<String, f64>) -> HashMa
 }
 
 /// Get appropriate emoji icon for a category
+#[cfg(feature = "legacy")]
 fn get_category_icon(category: &str) -> &'static str {
     let category_lower = category.to_lowercase();
     match category_lower.as_str() {
@@ -1960,12 +2215,14 @@ fn get_category_icon(category: &str) -> &'static str {
 }
 
 /// Format category name with appropriate emoji icon
+#[cfg(feature = "legacy")]
 fn format_category_for_notification(category: &str) -> String {
     let icon = get_category_icon(category);
     format!("{} {}", icon, category)
 }
 
 /// Get top categories sorted by time spent with clean formatting
+#[cfg(feature = "legacy")]
 fn get_top_categories(
     cat_time: &HashMap<String, f64>,
     min_percent: f64,
@@ -1995,6 +2252,7 @@ fn get_top_categories(
 }
 
 /// Get top categories aggregated by top-level with emoji formatting for notifications
+#[cfg(feature = "legacy")]
 fn get_top_level_categories_for_notifications(
     cat_time: &HashMap<String, f64>,
     min_percent: f64,
@@ -2036,6 +2294,7 @@ fn get_top_level_categories_for_notifications(
 /// let top_cats = get_all_level_categories_for_notifications(&cat_time, 0.02, 5);
 /// // Returns: [("💼 Work", "2h 15m"), ("💻 Work > Programming", "1h 30m"), ...]
 /// ```
+#[cfg(feature = "legacy")]
 fn get_all_level_categories_for_notifications(
     cat_time: &HashMap<String, f64>,
     min_percent: f64,
@@ -2051,6 +2310,7 @@ fn get_all_level_categories_for_notifications(
         .collect()
 }
 
+#[cfg(feature = "legacy")]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2261,5 +2521,85 @@ mod tests {
         assert_eq!(alert.time_spent, Duration::zero());
         assert_eq!(alert.max_triggered, Duration::zero());
         assert_eq!(alert.thresholds_untriggered(), alert.thresholds);
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[cfg(feature = "native-only")]
+    #[test]
+    fn native_requires_an_explicit_operation_without_service_flags() {
+        for args in [
+            &["aw-notify"][..],
+            &["aw-notify", "start"],
+            &["aw-notify", "checkin"],
+            &["aw-notify", "checkin-detailed"],
+            &["aw-notify", "--testing", "product-version"],
+            &["aw-notify", "--config", "ignored", "product-version"],
+        ] {
+            assert!(Cli::try_parse_from(args.iter().copied()).is_err());
+        }
+        assert!(Cli::try_parse_from(["aw-notify", "native-paths", "testing"]).is_ok());
+    }
+
+    #[cfg(feature = "legacy")]
+    #[test]
+    fn legacy_keeps_default_and_explicit_start() {
+        assert!(Cli::try_parse_from(["aw-notify"])
+            .unwrap()
+            .command
+            .is_none());
+        assert!(matches!(
+            Cli::try_parse_from(["aw-notify", "start"]).unwrap().command,
+            Some(Commands::Start)
+        ));
+    }
+
+    #[test]
+    fn checkins_keep_explicit_profile_and_port() {
+        let id = "a".repeat(32);
+        let manual = Cli::try_parse_from([
+            "aw-notify",
+            "--port",
+            "5600",
+            "--output-only",
+            "native-checkin",
+            "--profile-id",
+            &id,
+            "--bucket",
+            "synthetic",
+            "--start",
+            "2026-01-01T10:00:00Z",
+            "--end",
+            "2026-01-01T11:00:00Z",
+        ])
+        .unwrap();
+        assert_eq!(manual.port, Some(5600));
+        assert!(manual.output_only);
+        assert!(
+            matches!(manual.command, Some(Commands::NativeCheckin { profile_id, .. }) if profile_id == id)
+        );
+        let schedule = Cli::try_parse_from([
+            "aw-notify",
+            "--port",
+            "5600",
+            "native-scheduled-checkin",
+            "--profile-id",
+            &id,
+            "--bucket",
+            "synthetic",
+            "--time-zone",
+            "UTC",
+            "--at-hour",
+            "10",
+            "--watch",
+        ])
+        .unwrap();
+        assert!(matches!(
+            schedule.command,
+            Some(Commands::NativeScheduledCheckin(_))
+        ));
     }
 }
